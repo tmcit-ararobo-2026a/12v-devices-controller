@@ -1,0 +1,46 @@
+@startuml sequence
+!theme plain
+skinparam backgroundColor #ffffff
+skinparam sequenceParticipantBackgroundColor #f0f0f0
+skinparam sequenceParticipantBorderColor #333333
+
+participant "main.c" as Main
+participant "app.cpp" as App
+participant "CANDriver" as Driver
+participant "CANBus" as Bus
+participant "SolenoidDriverServer" as Solenoid
+participant "FDCAN1 ISR" as ISR
+participant "GPIO (IN1..IN8, LED1)" as GPIO
+
+== Initialization ==
+Main -> Main : MX_GPIO_Init()\nMX_FDCAN1_Init()\nMX_TIM2_Init()\nMX_USART1_UART_Init()
+Main -> App : setup()
+App -> App : HAL_TIM_PWM_Start(TIM2 CH1..CH4)
+App -> Driver : init()
+Driver -> Driver : Configure filter & start FDCAN1\nActivate RX_FIFO0 notification
+App -> Solenoid : get_new_init()
+
+== CAN Frame Reception (Interrupt) ==
+ISR -> Bus : HAL_FDCAN_RxFifo0Callback()\n-> process_fdcan_fifo() -> update()
+Bus -> Driver : receive(frame)
+Driver --> Bus : CANFrame
+Bus -> Solenoid : on_receive(frame)
+Solenoid -> Solenoid : Store target_ / init_
+
+== Main Control Loop ==
+loop Every Cycle
+    Main -> App : loop()
+    App -> Solenoid : get_new_target(solenoid_targets)
+    alt New target received
+        Solenoid --> App : true (updated targets)
+    else No new target
+        Solenoid --> App : false
+    end
+    App -> App : update_heartbeat_led()
+    opt Elapsed >= 500 ms
+        App -> GPIO : Toggle LED1 (PB4)
+    end
+    App -> GPIO : Write IN1..IN8 states
+end
+
+@enduml
